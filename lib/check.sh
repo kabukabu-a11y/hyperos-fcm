@@ -16,6 +16,12 @@ c_millet_cache
 _j_millet=false; c_millet_has_gms && _j_millet=true
 _j_millet_n="$(c_millet_count)"
 _j_game=false; c_game_has_gms && _j_game=true
+_j_aur="$(c_aurogon_state)"
+_o_night=false; c_opt night && _o_night=true
+_o_aur=false; c_opt aurogon && _o_aur=true
+_o_conn=false; c_opt conn && _o_conn=true
+_o_bg=false; c_opt bgops && _o_bg=true
+_o_wi="$(c_watch_interval)"
 _j_greezer=false; c_greezer_available && _j_greezer=true
 _j_limiter="null"; [ "$_j_greezer" = "true" ] && _j_limiter="$(c_greezer_limiter)"
 _j_freeze="$(c_gms_freeze_count)"
@@ -43,12 +49,27 @@ else
     echo "[x] Greezer 免除 ($MILLET_KEY) : GMS 未登録（画面オフで GMS が凍結されます）"
     _add_issue "millet_no_gms"
 fi
-if [ "$_j_game" = "true" ]; then
-    echo "[o] 第2の凍結ゲート ($GAME_KEY) : GMS 登録済み"
+if [ "$_o_night" = "true" ]; then
+    if [ "$_j_game" = "true" ]; then
+        echo "[o] 夜間保護 ($GAME_KEY) : GMS 登録済み"
+    else
+        echo "[!] 夜間保護 ($GAME_KEY) : GMS 未登録"
+        _add_issue "game_no_gms"
+    fi
 else
-    echo "[!] 第2の凍結ゲート ($GAME_KEY) : GMS 未登録"
-    _add_issue "game_no_gms"
+    echo "[i] 夜間保護 ($GAME_KEY) : オフ"
 fi
+case "$_j_aur" in
+    yes) echo "[o] Aurogon 放送制御 : 対象アプリの FCM 受信は許可" ;;
+    na)  echo "[i] Aurogon 放送制御 : GMS 以外の対象なし" ;;
+    *)
+        if [ "$_o_aur" = "true" ]; then
+            echo "[x] Aurogon 放送制御 : FCM 受信が制限される対象あり"; _add_issue "aurogon_blocked"
+        else
+            echo "[!] Aurogon 放送制御 : FCM 受信が制限される対象あり（保護オフ）"
+        fi ;;
+esac
+echo "[i] オプション : 夜間保護=$_o_night · Aurogon=$_o_aur · 接続保護=$_o_conn · BG許可=$_o_bg · 監視間隔=${_o_wi}s"
 if [ "$_j_greezer" = "true" ]; then
     case "$_j_limiter" in
         false) echo "[o] Greezer GMS リミッター : 無効" ;;
@@ -118,10 +139,11 @@ for pkg in $(c_load_targets); do
         fi
         _as="na"
         if [ "$pkg" != "$GMS" ]; then
-            _as="$(c_autostart_state "$pkg")"
+            _as="$(c_autostart_view "$pkg")"
             case "$_as" in
-                allow|unknown) ;;
-                *) echo "    - MIUI 自動起動: $_as（許可されていない）"; _add_issue "autostart:$pkg=$_as" ;;
+                enabled|unknown) ;;
+                partial) echo "    - MIUI 自動起動: 一部のみ許可（op 10008/10053 が不一致）"; _add_issue "autostart:$pkg=partial" ;;
+                *) echo "    - MIUI 自動起動: 無効"; _add_issue "autostart:$pkg=disabled" ;;
             esac
         fi
         _bk="$(c_bucket "$pkg")"
@@ -149,13 +171,13 @@ if [ -f "$LAST_HB_FILE" ]; then
     case "$_hb_line" in \{*\}) _last_hb="$_hb_line" ;; esac
 fi
 
-_json="{\"schema\":3,\"ts\":\"$(c_json_esc "$_ts")\",\"src\":\"$(c_json_esc "$_src")\",\"boot_count\":$_bc,\"rom\":\"$(c_json_esc "$_ROM_OS")\",\"region\":\"$(c_json_esc "$_ROM_REGION")\",\"millet_gms\":$_j_millet,\"millet_count\":$_j_millet_n,\"game_gms\":$_j_game,\"greezer\":$_j_greezer,\"gms_limiter\":$_j_limiter,\"gms_freeze_records\":$_j_freeze,\"fcm_socket\":$_j_sock,\"gms_stopped\":$_j_gms_stopped,\"gcm_alive\":$_GCM_ALIVE,\"gcm_pid\":$_GCM_PID,\"dyn_receivers\":$_dyn_recv,\"mcs_connected\":$_MCS_CONN,\"mcs_alarm\":\"$(c_json_esc "$_MCS_ALARM")\",\"mcs_err\":\"$(c_json_esc "$_MCS_ERR")\",\"mcs_late\":\"$(c_json_esc "$_MCS_LATE")\",\"last_hb\":$_last_hb,\"issues\":[$_issues],\"targets\":[$_j_targets]}"
+_json="{\"schema\":3,\"ts\":\"$(c_json_esc "$_ts")\",\"src\":\"$(c_json_esc "$_src")\",\"boot_count\":$_bc,\"rom\":\"$(c_json_esc "$_ROM_OS")\",\"region\":\"$(c_json_esc "$_ROM_REGION")\",\"millet_gms\":$_j_millet,\"millet_count\":$_j_millet_n,\"game_gms\":$_j_game,\"aurogon\":\"$_j_aur\",\"opts\":{\"night\":$_o_night,\"aurogon\":$_o_aur,\"conn\":$_o_conn,\"bgops\":$_o_bg,\"watch\":$_o_wi},\"greezer\":$_j_greezer,\"gms_limiter\":$_j_limiter,\"gms_freeze_records\":$_j_freeze,\"fcm_socket\":$_j_sock,\"gms_stopped\":$_j_gms_stopped,\"gcm_alive\":$_GCM_ALIVE,\"gcm_pid\":$_GCM_PID,\"dyn_receivers\":$_dyn_recv,\"mcs_connected\":$_MCS_CONN,\"mcs_alarm\":\"$(c_json_esc "$_MCS_ALARM")\",\"mcs_err\":\"$(c_json_esc "$_MCS_ERR")\",\"mcs_late\":\"$(c_json_esc "$_MCS_LATE")\",\"last_hb\":$_last_hb,\"issues\":[$_issues],\"targets\":[$_j_targets]}"
 echo "JSON: $_json"
 printf '%s\n' "$_json" > "$STATE_DIR/last-check.json"
 
 # Keep every manual/action/fix check. The patrol loop records only changed
 # states; this prevents a persistent problem from filling history every 15m.
-_sig="$_j_millet|$_j_game|$_j_limiter|$_j_sock|$_GCM_ALIVE|$_MCS_CONN|$_dyn_recv|$_issues|$_j_targets"
+_sig="$_j_millet|$_j_game|$_j_aur|$_j_limiter|$_j_sock|$_GCM_ALIVE|$_MCS_CONN|$_dyn_recv|$_issues|$_j_targets"
 _prev_sig=""
 [ -f "$STATE_DIR/last_sig" ] && _prev_sig="$(cat "$STATE_DIR/last_sig" 2>/dev/null)"
 printf '%s' "$_sig" > "$STATE_DIR/last_sig"

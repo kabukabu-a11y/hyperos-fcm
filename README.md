@@ -9,12 +9,17 @@ The main cause is not Doze. Xiaomi's process freezer **Greezer** freezes the `co
 This module guards these routes with a detect → fix → verify cycle:
 
 1. **Greezer exemption list** — `Settings.System MILLET_NO_RESTRICT_APP` (comma separated). Greezer skips packages in it. GMS is appended; every existing entry is kept. PowerKeeper rewrites this list on app installs/updates, so a 60-second watch re-adds GMS. If a read comes back empty (PowerKeeper rebuilding), nothing is written unless a cached copy exists.
-2. **Second freeze gate** — `Settings.System com.miui.game.allowlist` (underscore separated, HyperOS 4). GMS is appended.
+2. **Night protection** (option `night`, on by default) — `Settings.System com.miui.game.allowlist` (underscore separated). HyperOS 4 freezes GMS overnight even when it is in the MILLET list; this list stops that. GMS is appended, and once per boot the value is nudged (a trailing `_`) because an identical write does not make the framework reload it. Turning the option off removes GMS only if this module added it.
+2b. **Aurogon broadcast control** (option `aurogon`, on by default) — `Settings.Global aurogon_enable` can block `com.google.android.c2dm.intent.RECEIVE` to an app. The module keeps one marked section of its own that allows the FCM broadcast for guarded apps, leaves every other rule alone, and never overrides `broadcastctrl:false`. Turning the option off deletes only that section.
 3. **Greezer GMS limiter** — `dumpsys greezer IM GMS disable` and `dumpsys greezer LM add com.google.android.gms`. Volatile; re-applied after each reboot.
 4. **MIUI autostart** for guarded apps — app-ops `10008` (enforcement) and `10053` (UI switch, skipped where the build lacks it). Without it, GMS cannot start a killed app to deliver its message.
 5. **Stopped state**, **Doze whitelist** and **standby bucket** — same as ColorOS-FCM (`cmd package unstop`, `deviceidle whitelist`, `am set-standby-bucket active`).
+6. **Background app-ops** (option `bgops`, on by default) — `RUN_IN_BACKGROUND` / `RUN_ANY_IN_BACKGROUND` set to allow for guarded apps when they are ignored or denied.
+7. **FCM connection protection** (option `conn`, off by default) — for CN Play services builds that are slow to reconnect: when the watch finds no FCM socket it thaws GMS and sends `GCM_RECONNECT` (at most every 5 minutes), and every patrol requests a reconnect.
 
-After a repair, GMS is thawed (`com.xiaomi.mipush.REFRESH_WHITE_LIST_ACTION` with option -1, which changes no MiPush membership), asked to reconnect (`GCM_RECONNECT`), and sent the three heartbeat broadcasts.
+After a repair, GMS is thawed (`com.xiaomi.mipush.REFRESH_WHITE_LIST_ACTION` with option -1, which changes no MiPush membership), asked to reconnect (`GCM_RECONNECT`), kicked with `GTALK_HEARTBEAT` (and `MCS_HEARTBEAT` to the legacy GSF when installed), and sent the three heartbeat broadcasts.
+
+**FCM app finder** — lists user apps that declare an FCM/GCM receiver or `MESSAGING_EVENT` service, with their autostart state (enabled / partial / disabled), so you can add them as targets in one tap.
 
 ## Requirements
 
@@ -25,7 +30,7 @@ After a repair, GMS is thawed (`com.xiaomi.mipush.REFRESH_WHITE_LIST_ACTION` wit
 
 ## Installation
 
-1. Download `dist/HyperOS-FCM-0.1.0.zip`
+1. Download `HyperOS-FCM-0.2.0.zip` from Releases
 2. Shevery → Modules → Install from ZIP
 3. Apply the Access mode settings above, then run the module card's Action once
 4. Add the apps you want push for: `targets.sh add org.telegram.messenger` (or from the WebUI)
@@ -39,10 +44,12 @@ sh <MODDIR>/lib/fix.sh --hb-only    # heartbeat broadcasts only
 sh <MODDIR>/lib/watch.sh 90 15 4    # short watch loop
 sh <MODDIR>/service.sh --stop       # stop the background patrol
 sh <MODDIR>/lib/targets.sh list|add <pkg>|remove <pkg>|reset
-sh <MODDIR>/lib/links.sh autostart|appdetails <pkg>|battery|bootid
+sh <MODDIR>/lib/scan.sh             # FCM apps on the device
+sh <MODDIR>/lib/opts.sh list | set <night|aurogon|conn|bgops> <on|off> | watch <30|60|120>
+sh <MODDIR>/lib/links.sh autostart|appdetails <pkg>|hidden <pkg>|battery|gcmdiag|bootid
 ```
 
-- **Auto-guard (service.sh)**: initial recovery, a 60-second watch of the two exemption lists, and a full patrol every 15 minutes (`config/interval`, 60–86400 s). Per-app repairs: at most 3 rounds per package per boot, 30 minutes apart.
+- **Auto-guard (service.sh)**: initial recovery, a watch (30 / 60 / 120 s, default 60) of the exemption lists and the Aurogon rule, and a full patrol every 15 minutes (`config/interval`, 60–86400 s). Per-app repairs: at most 3 rounds per package per boot, 30 minutes apart.
 - **Check items**: ROM / region, MILLET and game-allowlist membership, Greezer limiter, Greezer GMS freeze records (cumulative on-device history), FCM socket on 5228–5230, GcmService / MCS state, per-app stopped / autostart / Doze / bucket / notification / background ops.
 - If your MILLET list is genuinely empty, create `config/allow_empty_millet` to let the module write GMS alone.
 
@@ -55,7 +62,7 @@ sh <MODDIR>/lib/links.sh autostart|appdetails <pkg>|battery|bootid
 
 ## Credits
 
-Design follows ColorOS-FCM / Berry-FCM. HyperOS mechanisms are based on the public investigations in dingwen07/hyperos-fcm-fix, Kr328/HyperOSFCMFix and kingwatam/hyperos-gms-fcm-fix. Original shell code. MIT License.
+Design follows ColorOS-FCM / Berry-FCM. HyperOS mechanisms are based on the public investigations and documented behavior of [HyperOS FCM Fix](https://github.com/dingwen07/hyperos-fcm-fix) (dingwen07: Greezer limiter, night protection, Aurogon, connection protection, auto unstop), [FCM Guard](https://github.com/ReedGAOOO/FCMGuard-HyperOS) (ReedGAOOO: GTALK/MCS heartbeat kick, autostart read-out, FCM app scan, diagnostics shortcut), Kr328/HyperOSFCMFix and kingwatam/hyperos-gms-fcm-fix. No code is copied from those projects; this is original shell code. MIT License.
 
 ---
 
@@ -70,16 +77,21 @@ Design follows ColorOS-FCM / Berry-FCM. HyperOS mechanisms are based on the publ
 守る経路：
 
 1. **Greezer 免除リスト** `MILLET_NO_RESTRICT_APP`（カンマ区切り）に GMS を追記。既存の登録は全部残す。PowerKeeper がアプリの更新時に書き換えるので、60秒ごとに見張って戻す。読み取りが空だった時は（再構築中の可能性）、キャッシュが無ければ書き込まない
-2. **第2の凍結ゲート** `com.miui.game.allowlist`（アンダースコア区切り、HyperOS 4）に GMS を追記
-3. **Greezer の GMS リミッター** を無効化（再起動で戻るので毎回かけ直す）
-4. **MIUI 自動起動**（app-op 10008 / 10053）を守護対象アプリに許可。これが無いと、殺されたアプリを GMS が起こせない
-5. stopped 解除・Doze ホワイトリスト・スタンバイバケット固定は ColorOS-FCM と同じ
+2. **夜間保護**（`night`、既定オン）`com.miui.game.allowlist` に GMS を追記。HyperOS 4 は MILLET に入っていても夜間に GMS を凍結するため。同じ値の書き込みでは再読み込みされないので、起動ごとに一度だけ末尾の `_` で通知する。オフにすると、このモジュールが足した GMS だけを消す
+3. **Aurogon 放送制御**（`aurogon`、既定オン）`aurogon_enable` が対象アプリへの FCM 放送を止めないよう、印付きの自前ルールを1つだけ維持。他のルールは触らず、`broadcastctrl:false` は上書きしない
+4. **Greezer の GMS リミッター** を無効化（再起動で戻るので毎回かけ直す）
+5. **MIUI 自動起動**（app-op 10008 / 10053）を守護対象アプリに許可。これが無いと、殺されたアプリを GMS が起こせない
+6. stopped 解除・Doze ホワイトリスト・スタンバイバケット固定は ColorOS-FCM と同じ
+7. **バックグラウンド実行の許可**（`bgops`、既定オン）対象アプリの RUN_IN_BACKGROUND が拒否されていれば許可
+8. **接続保護**（`conn`、既定オフ）FCM ソケットが無ければ解凍＋再接続（5分に1回まで）、巡回ごとにも再接続要求
 
-修復後は GMS を解凍 → `GCM_RECONNECT` → 3種 heartbeat。
+ほかに、FCM を使うアプリの一覧（自動起動の状態つき、ワンタップで対象に追加）、GMS の FCM 診断画面・自動起動管理画面へのショートカット。オプションは WebUI か `opts.sh` で切り替え
+
+修復後は GMS を解凍 → `GCM_RECONNECT` → GTALK/MCS heartbeat → 3種 heartbeat。
 
 ## 使い方
 
-1. `dist/HyperOS-FCM-0.1.0.zip` を Shevery → Modules → Install from ZIP
+1. Releases の `HyperOS-FCM-0.2.0.zip` を Shevery → Modules → Install from ZIP
 2. Access mode = Full access、Allow background actions をオン
 3. モジュールカードの Action を一度実行
 4. 通知を守りたいアプリを `targets.sh add <パッケージ名>` か WebUI で追加

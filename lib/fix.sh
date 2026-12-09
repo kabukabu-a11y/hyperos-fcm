@@ -48,16 +48,48 @@ else
     fi
 fi
 
-# 2) Second freeze gate: com.miui.game.allowlist (HyperOS 4)
-if c_game_has_gms; then
-    echo "[o] $GAME_KEY に GMS 登録済み"
-else
-    if c_game_add_gms; then
-        echo "[o] $GAME_KEY に GMS を追加しました（確認済み）"
-        _fixed=$((_fixed + 1)); _add_act "game+gms"
+# 2) Night protection: com.miui.game.allowlist (HyperOS 4 freezes GMS at
+#    night even when it is in the MILLET list). Option "night".
+if c_opt night; then
+    if c_game_has_gms; then
+        echo "[o] $GAME_KEY に GMS 登録済み"
+        if [ "$(cat "$STATE_DIR/game_reload_done" 2>/dev/null)" != "$(c_boot_count)" ]; then
+            c_game_signal_reload && echo "[i] $GAME_KEY の再読み込みをシステムに通知"
+            c_boot_count > "$STATE_DIR/game_reload_done" 2>/dev/null
+        fi
     else
-        echo "[x] $GAME_KEY への GMS 追加に失敗/未確認"
+        if c_game_add_gms; then
+            echo "[o] $GAME_KEY に GMS を追加しました（確認済み）"
+            _fixed=$((_fixed + 1)); _add_act "game+gms"
+            c_boot_count > "$STATE_DIR/game_reload_done" 2>/dev/null
+        else
+            echo "[x] $GAME_KEY への GMS 追加に失敗/未確認"
+        fi
     fi
+else
+    if [ -f "$GAME_OWNED" ]; then
+        c_game_cleanup && echo "[i] 夜間保護オフ: このモジュールが追加した GMS を $GAME_KEY から削除（他の項目は保持）" \
+            || echo "[x] 夜間保護オフ: $GAME_KEY の後片付けに失敗（次回再試行）"
+    else
+        echo "[i] 夜間保護 (game allowlist) はオフ"
+    fi
+fi
+
+# 2b) Aurogon: let target apps receive the FCM broadcast. Option "aurogon".
+if c_opt aurogon; then
+    case "$(c_aurogon_state)" in
+        yes) echo "[o] Aurogon 放送制御: 対象アプリの FCM 受信は許可済み" ;;
+        na)  echo "[i] Aurogon 放送制御: GMS 以外の対象なし" ;;
+        *)
+            if c_aurogon_apply && [ "$(c_aurogon_state)" = "yes" ]; then
+                echo "[o] Aurogon 放送制御に FCM 受信の許可ルールを追加（既存ルールは保持・確認済み）"
+                _fixed=$((_fixed + 1)); _add_act "aurogon"
+            else
+                echo "[x] Aurogon ルールの書き込みに失敗/未確認"
+            fi ;;
+    esac
+else
+    c_aurogon_remove >/dev/null 2>&1 && echo "[i] Aurogon 保護はオフ（このモジュールのルールは削除済み）"
 fi
 
 # 3) Greezer explicit GMS limiter (volatile; resets on reboot)
@@ -75,7 +107,8 @@ else
     echo "[i] greezer サービスなし（この端末ではスキップ）"
 fi
 
-# 4) Per-target repairs: unstop + MIUI autostart + Doze whitelist + standby bucket.
+# 4) Per-target repairs: unstop + MIUI autostart + Doze whitelist +
+#    background app-ops + standby bucket.
 for pkg in $(c_load_targets); do
     c_pkg_installed "$pkg" || continue
     if c_pkg_stopped "$pkg"; then
@@ -87,13 +120,13 @@ for pkg in $(c_load_targets); do
         fi
     fi
     if [ "$pkg" != "$GMS" ]; then
-        _as="$(c_autostart_state "$pkg")"
-        if [ "$_as" != "allow" ] && [ "$_as" != "unknown" ]; then
+        _as="$(c_autostart_view "$pkg")"
+        if [ "$_as" != "enabled" ] && [ "$_as" != "unknown" ]; then
             if c_autostart_allow "$pkg"; then
                 echo "[o] $pkg : MIUI 自動起動を許可（op 10008・確認済み）"
                 _fixed=$((_fixed + 1)); _add_act "autostart:$pkg"
             else
-                echo "[x] $pkg : 自動起動の許可に失敗/未確認（現在: $(c_autostart_state "$pkg")）"
+                echo "[x] $pkg : 自動起動の許可に失敗/未確認（現在: $(c_autostart_view "$pkg")）"
             fi
         fi
     fi
@@ -103,6 +136,14 @@ for pkg in $(c_load_targets); do
             _fixed=$((_fixed + 1)); _add_act "whitelist:$pkg"
         else
             echo "[x] $pkg : ホワイトリスト追加に失敗/未確認"
+        fi
+    fi
+    if c_opt bgops && c_bgops_blocked "$pkg"; then
+        if c_bgops_allow "$pkg"; then
+            echo "[o] $pkg : バックグラウンド実行 (RUN_IN_BACKGROUND / RUN_ANY_IN_BACKGROUND) を許可（確認済み）"
+            _fixed=$((_fixed + 1)); _add_act "bgops:$pkg"
+        else
+            echo "[x] $pkg : バックグラウンド実行の許可に失敗/未確認"
         fi
     fi
     _bk="$(c_bucket "$pkg")"

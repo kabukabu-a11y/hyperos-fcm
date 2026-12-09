@@ -11,7 +11,7 @@ LAST_HB_FILE="$STATE_DIR/last-hb.json"
 MILLET_KEY="MILLET_NO_RESTRICT_APP"
 GAME_KEY="com.miui.game.allowlist"
 MILLET_CACHE="$STATE_DIR/millet.cache"
-FIX_BUDGET=24
+FIX_BUDGET=32
 _BUDGET_LEFT=${_BUDGET_LEFT:-$FIX_BUDGET}
 
 c_log() { echo "[hyperos-fcm] $*"; }
@@ -279,12 +279,43 @@ c_millet_cache() {
 
 c_game_has_gms() { _c_sys_get "$GAME_KEY" | tr '_' '\n' | grep -qx "$GMS"; }
 
+# Night protection owns the GMS entry only when GMS was absent the first
+# time the option was turned on; that is recorded before any write.
+GAME_OWNED="$STATE_DIR/game_owned"
+GAME_SEEN="$STATE_DIR/game_seen"
+
 c_game_add_gms() {
+    if [ ! -f "$GAME_SEEN" ]; then
+        mkdir -p "$STATE_DIR" 2>/dev/null
+        c_game_has_gms && echo pre > "$GAME_SEEN" || { echo ours > "$GAME_SEEN"; : > "$GAME_OWNED"; }
+    fi
     _gcur="$(_c_sys_get "$GAME_KEY" | sed 's/_*$//')"
     if [ -n "$_gcur" ]; then _gnew="${_gcur}_$GMS"; else _gnew="$GMS"; fi
     c_spend || return 1
     _c_sys_put "$GAME_KEY" "$_gnew" || return 1
     c_game_has_gms
+}
+
+# A same-value write does not notify Xiaomi's observer, so the first enable
+# toggles a trailing "_" (ignored by the framework's split) to force a reload.
+c_game_signal_reload() {
+    _gr="$(_c_sys_get "$GAME_KEY")"
+    case "$_gr" in *"$GMS"*) ;; *) return 1 ;; esac
+    case "$_gr" in *_) _gr2="${_gr%_}" ;; *) _gr2="${_gr}_" ;; esac
+    c_spend || return 1
+    _c_sys_put "$GAME_KEY" "$_gr2"
+}
+
+# Turning night protection off removes GMS only if this module added it;
+# other entries stay. An empty value is written instead of deleting the key.
+c_game_cleanup() {
+    [ -f "$GAME_OWNED" ] || { rm -f "$GAME_SEEN"; return 0; }
+    _gc="$(_c_sys_get "$GAME_KEY" | tr '_' '\n' | grep -v '^$' | grep -vx "$GMS" | tr '\n' '_' | sed 's/_$//')"
+    c_spend || return 1
+    settings put system "$GAME_KEY" "$_gc" >/dev/null 2>&1
+    c_game_has_gms && return 1
+    rm -f "$GAME_OWNED" "$GAME_SEEN" "$STATE_DIR/game_reload_done"
+    return 0
 }
 
 c_greezer_available() { service check greezer 2>/dev/null | grep -q ': found'; }
@@ -341,6 +372,13 @@ c_fcm_socket() {
 c_thaw_reconnect() {
     am broadcast -a com.xiaomi.mipush.REFRESH_WHITE_LIST_ACTION -p android --es pkgName "$GMS" --ei option -1 >/dev/null 2>&1
     am broadcast -a com.google.android.intent.action.GCM_RECONNECT -p "$GMS" >/dev/null 2>&1
+    # GTALK/MCS heartbeat kick to GMS and, when present, the legacy GSF.
+    for _hp in "$GMS" com.google.android.gsf; do
+        [ "$_hp" = "$GMS" ] || c_pkg_installed "$_hp" || continue
+        am broadcast -a com.google.android.intent.action.GTALK_HEARTBEAT -p "$_hp" >/dev/null 2>&1
+        [ "$_hp" = "$GMS" ] || am broadcast -a com.google.android.intent.action.MCS_HEARTBEAT -p "$_hp" >/dev/null 2>&1
+    done
+    return 0
 }
 
 # MIUI autostart app-op 10008 (enforcement) and 10053 (UI switch, absent on
@@ -351,11 +389,24 @@ c_autostart_state() {
     echo "$_as"
 }
 
+# Combined view of op 10008 (enforced) and 10053 (the Settings switch):
+# enabled / partial / disabled / unknown.
+c_autostart_view() {
+    _a1="$(c_autostart_state "$1")"
+    _a2="$(cmd appops get "$1" 10053 2>/dev/null | sed -n 's/.*MIUIOP(10053):[[:space:]]*\([a-z]*\).*/\1/p' | head -n 1)"
+    if [ "$_a1" = "unknown" ]; then echo unknown; return; fi
+    if [ "$_a1" = "allow" ]; then
+        case "$_a2" in ''|allow) echo enabled ;; *) echo partial ;; esac
+    else
+        case "$_a2" in allow) echo partial ;; *) echo disabled ;; esac
+    fi
+}
+
 c_autostart_allow() {
     c_spend || return 1
     cmd appops set --user 0 "$1" 10008 allow >/dev/null 2>&1
     cmd appops set --user 0 "$1" 10053 allow >/dev/null 2>&1 || true
-    [ "$(c_autostart_state "$1")" = "allow" ]
+    [ "$(c_autostart_view "$1")" = "enabled" ]
 }
 
 c_whitelisted() {
@@ -391,4 +442,162 @@ c_bucket_pin_active() {
     c_spend || return 1
     am set-standby-bucket "$1" active >/dev/null 2>&1
     [ "$(c_bucket "$1")" = "10" ]
+}
+
+
+# ---------------------------------------------------------------- options
+# config/opt_<name> holds "on" or "off". Defaults: aurogon=on, night=on,
+# conn=off, bgops=on. config/watch_interval: 30, 60 (default) or 120.
+c_opt() {
+    _ov=""
+    [ -f "$CONFIG_DIR/opt_$1" ] && _ov="$(tr -dc 'a-z' < "$CONFIG_DIR/opt_$1" 2>/dev/null)"
+    case "$_ov" in
+        on) return 0 ;;
+        off) return 1 ;;
+    esac
+    case "$1" in aurogon|night|bgops) return 0 ;; *) return 1 ;; esac
+}
+
+c_watch_interval() {
+    _wi=60
+    [ -f "$CONFIG_DIR/watch_interval" ] && _wi="$(tr -dc '0-9' < "$CONFIG_DIR/watch_interval" 2>/dev/null)"
+    case "$_wi" in 30|60|120) echo "$_wi" ;; *) echo 60 ;; esac
+}
+
+# ---------------------------------------------------------------- Aurogon
+# Settings.Global aurogon_enable is Xiaomi's cloud broadcast-control rule
+# list: sections split by ";", tokens by "#", first token
+# "broadcastctrl:true|false", then "pkg/action1,action2" or "pkg/ALL".
+# This module keeps one section of its own, marked by AUR_MARKER, and only
+# lists targets whose FCM RECEIVE broadcast is not already allowed by the
+# other sections. "broadcastctrl:false" (control disabled) is never overridden.
+AUR_KEY="aurogon_enable"
+AUR_FCM="com.google.android.c2dm.intent.RECEIVE"
+AUR_MARKER="kabukabu.hyperosfcm/__HYPEROS_FCM_AUROGON__"
+
+_c_glob_get() {
+    _gv="$(settings get global "$1" 2>/dev/null)"
+    [ "$_gv" = "null" ] && _gv=""
+    printf '%s' "$_gv"
+}
+
+# stdin: raw value; $1: space separated packages. Prints the merged value.
+_c_aurogon_merge() {
+    awk -v pk="$1" -v marker="$AUR_MARKER" -v fcm="$AUR_FCM" '
+    { raw = raw (NR > 1 ? "\n" : "") $0 }
+    END {
+        n = split(raw, sec, ";"); out = ""; enabled = 1
+        for (i = 1; i <= n; i++) {
+            if (sec[i] == "") continue
+            if (index(sec[i], marker) > 0) continue
+            out = out (out == "" ? "" : ";") sec[i]
+            m = split(sec[i], t, "#")
+            if (t[1] !~ /^broadcastctrl:/) continue
+            if (t[1] ~ /false/) enabled = 0; else if (t[1] ~ /true/) enabled = 1
+            for (k = 2; k <= m; k++) {
+                s = index(t[k], "/"); if (s < 2) continue
+                act[substr(t[k], 1, s - 1)] = substr(t[k], s + 1)
+            }
+        }
+        if (!enabled) { print out; exit }
+        np = split(pk, p, " "); tok = ""
+        for (i = 1; i <= np; i++) {
+            if (p[i] == "") continue
+            a = act[p[i]]
+            if (a == "ALL") continue
+            if (index("," a ",", "," fcm ",") > 0) continue
+            tok = tok "#" p[i] "/" (a == "" ? fcm : a "," fcm)
+        }
+        if (tok != "") out = out (out == "" ? "" : ";") "broadcastctrl:true#" marker tok
+        print out
+    }'
+}
+
+# Prints yes when every package can receive the FCM broadcast.
+_c_aurogon_ok() {
+    awk -v pk="$1" -v fcm="$AUR_FCM" '
+    { raw = raw $0 }
+    END {
+        n = split(raw, sec, ";"); enabled = 1
+        for (i = 1; i <= n; i++) {
+            m = split(sec[i], t, "#")
+            if (t[1] !~ /^broadcastctrl:/) continue
+            if (t[1] ~ /false/) enabled = 0; else if (t[1] ~ /true/) enabled = 1
+            for (k = 2; k <= m; k++) {
+                s = index(t[k], "/"); if (s < 2) continue
+                act[substr(t[k], 1, s - 1)] = substr(t[k], s + 1)
+            }
+        }
+        if (!enabled) { print "yes"; exit }
+        np = split(pk, p, " ")
+        for (i = 1; i <= np; i++) {
+            if (p[i] == "") continue
+            a = act[p[i]]
+            if (a != "ALL" && index("," a ",", "," fcm ",") == 0) { print "no"; exit }
+        }
+        print "yes"
+    }'
+}
+
+c_aurogon_targets() {
+    for _ap in $(c_load_targets); do
+        [ "$_ap" = "$GMS" ] && continue
+        c_pkg_installed "$_ap" && printf '%s ' "$_ap"
+    done
+}
+
+# Prints yes / no / na (na = no targets besides GMS).
+c_aurogon_state() {
+    _apk="$(c_aurogon_targets)"
+    [ -n "$_apk" ] || { echo na; return; }
+    _c_glob_get "$AUR_KEY" | _c_aurogon_ok "$_apk"
+}
+
+c_aurogon_apply() {
+    _apk="$(c_aurogon_targets)"
+    _araw="$(_c_glob_get "$AUR_KEY")"
+    _anew="$(printf '%s' "$_araw" | _c_aurogon_merge "$_apk")"
+    [ "$_anew" = "$_araw" ] && return 0
+    [ "$(_c_glob_get "$AUR_KEY")" = "$_araw" ] || return 1
+    c_spend || return 1
+    settings put global "$AUR_KEY" "$_anew" >/dev/null 2>&1
+    [ "$(_c_glob_get "$AUR_KEY")" = "$_anew" ]
+}
+
+# Remove only this module's section.
+c_aurogon_remove() {
+    _araw="$(_c_glob_get "$AUR_KEY")"
+    case "$_araw" in *"$AUR_MARKER"*) ;; *) return 0 ;; esac
+    _anew="$(printf '%s' "$_araw" | _c_aurogon_merge "")"
+    c_spend || return 1
+    settings put global "$AUR_KEY" "$_anew" >/dev/null 2>&1
+    case "$(_c_glob_get "$AUR_KEY")" in *"$AUR_MARKER"*) return 1 ;; esac
+    return 0
+}
+
+# ---------------------------------------------------- background app-ops
+c_bgops_blocked() {
+    c_probe_appops "$1"
+    case "$_OP_BG$_OP_ANYBG" in *ignore*|*deny*) return 0 ;; esac
+    return 1
+}
+
+c_bgops_allow() {
+    c_spend || return 1
+    cmd appops set --user 0 "$1" RUN_IN_BACKGROUND allow >/dev/null 2>&1
+    cmd appops set --user 0 "$1" RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1
+    ! c_bgops_blocked "$1"
+}
+
+# ------------------------------------------------------ FCM app scanner
+# Third-party packages that declare an FCM/GCM receiver or service.
+c_scan_fcm_apps() {
+    {
+        cmd package query-receivers --brief -a com.google.android.c2dm.intent.RECEIVE 2>/dev/null
+        cmd package query-services --brief -a com.google.firebase.MESSAGING_EVENT 2>/dev/null
+    } | sed -n 's#^[[:space:]]*\([A-Za-z][A-Za-z0-9_.]*\)/.*#\1#p' | sort -u > "$STATE_DIR/scan.tmp" 2>/dev/null
+    pm list packages -3 2>/dev/null | sed 's/^package://' | sort -u > "$STATE_DIR/scan3.tmp" 2>/dev/null
+    comm -12 "$STATE_DIR/scan.tmp" "$STATE_DIR/scan3.tmp" 2>/dev/null || \
+        grep -Fxf "$STATE_DIR/scan3.tmp" "$STATE_DIR/scan.tmp" 2>/dev/null
+    rm -f "$STATE_DIR/scan.tmp" "$STATE_DIR/scan3.tmp"
 }

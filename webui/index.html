@@ -34,6 +34,10 @@
   .hist-item.bad { border-left-color:#ea4335; }
   .hist-item.ok { border-left-color:#34a853; }
   #log { white-space:pre-wrap; font-size:12px; color:#c8ccd1; background:#0b0c0e; border-radius:12px; padding:12px; min-height:40px; }
+.opt{display:block;margin:6px 0;font-size:14px}
+.opt input{margin-right:6px}
+.scanrow{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:13px}
+.scanrow .pkg{flex:1;min-width:0;word-break:break-all}
 </style>
 </head>
 <body>
@@ -44,6 +48,7 @@
 <div id="note"></div>
 
 <div class="row"><span class="dot" id="d-millet"></span><div><div>Greezer 凍結の免除 (MILLET / game allowlist)</div><div class="meta" id="m-millet">未取得</div></div></div>
+<div class="row"><span class="dot" id="d-aur"></span><div><div>Aurogon 放送制御（FCM 受信の許可）</div><div class="meta" id="m-aur">未取得</div></div></div>
 <div class="row"><span class="dot" id="d-greezer"></span><div><div>Greezer GMS リミッター &amp; FCM ソケット</div><div class="meta" id="m-greezer">未取得</div></div></div>
 <div class="row"><span class="dot" id="d-gcm"></span><div><div>GcmService &amp; 動的レシーバー</div><div class="meta" id="m-gcm">未取得</div></div></div>
 <div class="row"><span class="dot" id="d-mcs"></span><div><div>MCS サーバー接続状態</div><div class="meta" id="m-mcs">未取得</div></div></div>
@@ -54,6 +59,7 @@
   <button id="btn-check">再チェック</button>
   <button id="btn-fix">一括修復</button>
   <button id="btn-hb">Heartbeat送信</button>
+  <button id="btn-diag">FCM診断画面</button>
 </div>
 
 <div class="sect">守護対象（通知を守りたいアプリ）</div>
@@ -63,7 +69,19 @@
   <button id="btn-add">追加</button>
   <button id="btn-reset">リセット</button>
 </div>
-<div class="meta" style="margin:6px 0 14px">GMS は常時対象で外せません。登録したアプリは stopped 化・自動起動の禁止・電池最適化から一緒に守られます。</div>
+<div class="meta" style="margin:6px 0 14px">GMS は常時対象で外せません。登録したアプリは stopped 化・自動起動の禁止・電池最適化・Aurogon の放送制限から一緒に守られます。</div>
+<div style="margin:0 0 6px"><button id="btn-scan">FCM を使うアプリを探す</button> <button id="btn-as">自動起動の管理画面</button></div>
+<div id="scanList"></div>
+
+<div class="sect">オプション</div>
+<div id="opts">
+  <label class="opt"><input type="checkbox" data-opt="night"> 夜間保護（com.miui.game.allowlist。HyperOS 4 の夜間凍結対策）</label>
+  <label class="opt"><input type="checkbox" data-opt="aurogon"> Aurogon 保護（対象アプリの FCM 受信を許可するルールを維持）</label>
+  <label class="opt"><input type="checkbox" data-opt="conn"> 接続保護（FCM ソケットが無ければ解凍＋再接続、巡回ごとに再接続要求）</label>
+  <label class="opt"><input type="checkbox" data-opt="bgops"> 対象アプリのバックグラウンド実行を許可（RUN_IN_BACKGROUND）</label>
+  <label class="opt">監視間隔 <select id="watchSel"><option>30</option><option>60</option><option>120</option></select> 秒（service.sh 再起動で反映）</label>
+</div>
+<div class="meta" style="margin:6px 0 14px">オフにすると、このモジュールが書き込んだ分だけを戻します（他アプリや他モジュールの項目は残します）。</div>
 
 <div class="sect">チェック・修復履歴（最新15件）</div>
 <div id="history"><div class="meta">履歴を読み込み中…</div></div>
@@ -197,6 +215,11 @@ function render(j){
   setDot('d-millet', milletOk ? (gameOk ? 'ok' : 'warn') : 'bad', 'm-millet',
     'MILLET: ' + (milletOk ? 'GMS 登録済み' : 'GMS 未登録') + (typeof j.millet_count === 'number' ? '（全' + j.millet_count + '件）' : '') +
     ' · game allowlist: ' + (gameOk ? '登録済み' : '未登録') + ' · ' + (j.rom || '?') + ' / region=' + (j.region || '?'));
+  var aur = j.aurogon, ao = j.opts || {};
+  setDot('d-aur', aur === 'yes' || aur === 'na' ? 'ok' : (ao.aurogon ? 'bad' : 'warn'), 'm-aur',
+    (aur === 'yes' ? '対象アプリの FCM 受信は許可' : (aur === 'na' ? 'GMS 以外の対象なし' : 'FCM 受信が制限される対象あり')) +
+    ' · 保護: ' + (ao.aurogon ? 'オン' : 'オフ'));
+  syncOpts(ao);
   var lim = j.gms_limiter === false ? '無効' : (j.gms_limiter === true ? '有効' : (j.greezer ? '表示なし' : 'greezer なし'));
   var sock = j.fcm_socket === true ? 'ESTABLISHED' : (j.fcm_socket === false ? '確立なし' : '確認不可');
   var gzCls = (j.gms_limiter === true || j.fcm_socket === false) ? 'bad' : ((j.fcm_socket === true) ? 'ok' : 'warn');
@@ -233,7 +256,7 @@ function render(j){
     var missing = t.stopped === 'missing';
     var notifBad = t.notif_perm === 'denied' || t.op_notif === 'ignore' || t.op_notif === 'deny';
     var bgBad = t.op_bg === 'ignore' || t.op_bg === 'deny' || t.op_any_bg === 'ignore' || t.op_any_bg === 'deny';
-    var asBad = t.autostart && t.autostart !== 'allow' && t.autostart !== 'unknown' && t.autostart !== 'na';
+    var asBad = t.autostart && t.autostart !== 'enabled' && t.autostart !== 'allow' && t.autostart !== 'unknown' && t.autostart !== 'na';
     var cls = missing ? 'warn' : ((t.stopped || !t.whitelisted || notifBad || bgBad || asBad) ? 'bad' : 'ok');
     var label = missing ? '未インストール' : (t.stopped ? 'stopped=true' : 'stopped=false');
     var bl = {5:'exempted',10:'active',20:'working_set',30:'frequent',40:'rare',45:'never',50:'restricted'}[t.bucket] || ('不明(' + t.bucket + ')');
@@ -244,7 +267,7 @@ function render(j){
       bits += '<span class="b ' + ((t.bucket === 5 || t.bucket === 10) ? 'ok' : 'warn') + '">バケット: ' + esc(bl) + '</span>';
       bits += '<span class="b ' + (notifBad ? 'bad' : (t.notif_perm === 'na' ? 'warn' : 'ok')) + '">通知: ' + esc(t.notif_perm) + ' / ' + esc(t.op_notif) + '</span>';
       bits += '<span class="b ' + (bgBad ? 'bad' : 'ok') + '">BG: ' + esc(t.op_bg) + ' / ' + esc(t.op_any_bg) + '</span>';
-      if (t.autostart && t.autostart !== 'na') bits += '<span class="b ' + (asBad ? 'bad' : (t.autostart === 'allow' ? 'ok' : 'warn')) + '">自動起動: ' + esc(t.autostart) + '</span>';
+      if (t.autostart && t.autostart !== 'na') bits += '<span class="b ' + (asBad ? 'bad' : (t.autostart === 'enabled' ? 'ok' : 'warn')) + '">自動起動: ' + esc(AS_LABEL[t.autostart] || t.autostart) + '</span>';
     } else {
       bits += '<span class="b warn">未インストール</span>';
     }
@@ -298,7 +321,71 @@ function loadReadonly(){
   loadHistory();
 }
 
-function busy(b){ $('btn-check').disabled = b; $('btn-fix').disabled = b; $('btn-hb').disabled = b; $('btn-add').disabled = b; $('btn-reset').disabled = b; }
+function busy(b){
+  ['btn-check','btn-fix','btn-hb','btn-add','btn-reset','btn-scan','btn-diag','btn-as','watchSel'].forEach(function(id){ if ($(id)) $(id).disabled = b; });
+  document.querySelectorAll('#opts input').forEach(function(c){ c.disabled = b; });
+}
+var AS_LABEL = { enabled:'有効', partial:'一部のみ', disabled:'無効', unknown:'不明' };
+
+/* ---- options (lib/opts.sh) ---- */
+function syncOpts(o){
+  if (!o) return;
+  document.querySelectorAll('#opts input[data-opt]').forEach(function(c){
+    var k = c.getAttribute('data-opt'); if (typeof o[k] === 'boolean') c.checked = o[k];
+  });
+  if (o.watch) $('watchSel').value = String(o.watch);
+}
+document.querySelectorAll('#opts input[data-opt]').forEach(function(c){
+  c.addEventListener('change', function(){
+    var k = c.getAttribute('data-opt'), v = c.checked ? 'on' : 'off';
+    busy(true); log('▶ opts.sh set ' + k + ' ' + v);
+    runScript('lib/opts.sh', 'set ' + k + ' ' + v).then(function(r){
+      if (r && r.stdout) log(String(r.stdout).trim());
+      if (r && refused(r) && !BR.blocked) enterBlocked();
+      return runScript('lib/check.sh');
+    }).then(function(r){ showResult(r); busy(false); });
+  });
+});
+$('watchSel').addEventListener('change', function(){
+  var v = $('watchSel').value;
+  busy(true); log('▶ opts.sh watch ' + v);
+  runScript('lib/opts.sh', 'watch ' + v).then(function(r){
+    if (r && r.stdout) log(String(r.stdout).trim());
+    busy(false);
+  });
+});
+
+/* ---- FCM app scanner (lib/scan.sh) ---- */
+function doScan(){
+  busy(true); log('▶ scan.sh 実行中…');
+  runScript('lib/scan.sh').then(function(r){
+    busy(false);
+    var m = String((r && r.stdout) || '').match(/SCAN: (\{.*\})/);
+    var d = null; if (m) { try { d = JSON.parse(m[1]); } catch(e){} }
+    var el = $('scanList');
+    if (!d) { el.innerHTML = '<div class="meta">スキャンできませんでした</div>'; return; }
+    if (!d.apps.length) { el.innerHTML = '<div class="meta">FCM を使うユーザーアプリは見つかりませんでした</div>'; return; }
+    el.innerHTML = '';
+    d.apps.forEach(function(a){
+      var row = document.createElement('div'); row.className = 'scanrow';
+      var name = document.createElement('span'); name.className = 'pkg';
+      name.textContent = a.pkg + ' · 自動起動: ' + (AS_LABEL[a.autostart] || a.autostart);
+      row.appendChild(name);
+      if (a.target) {
+        var t = document.createElement('span'); t.className = 'meta'; t.textContent = '登録済み'; row.appendChild(t);
+      } else {
+        var b = document.createElement('button'); b.textContent = '追加';
+        b.addEventListener('click', function(){ $('pkgInput').value = a.pkg; addTarget(); b.disabled = true; b.textContent = '追加済み'; });
+        row.appendChild(b);
+      }
+      el.appendChild(row);
+    });
+    log('FCM アプリ: ' + d.apps.length + '件');
+  });
+}
+$('btn-scan').addEventListener('click', doScan);
+$('btn-diag').addEventListener('click', function(){ runScript('lib/links.sh', 'gcmdiag'); });
+$('btn-as').addEventListener('click', function(){ runScript('lib/links.sh', 'autostart'); });
 
 /* ---- guardian target management (lib/targets.sh) ---- */
 var GMS_PKG = 'com.google.android.gms';

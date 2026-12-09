@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # HyperOS-FCM service: initial recovery + bounded periodic patrol.
-# A light 60-second watch keeps GMS in MILLET_NO_RESTRICT_APP and
+# A light watch (30/60/120 s, default 60) keeps GMS in MILLET_NO_RESTRICT_APP and
 # com.miui.game.allowlist (PowerKeeper rewrites the MILLET list on app
 # installs/updates; these repairs only append GMS and keep every other entry).
 # The full patrol runs every 15 minutes by default. Per-package repairs are
@@ -77,14 +77,39 @@ _millet_guard() {
             _s_log "MILLET_NO_RESTRICT_APP repair failed, unverified or skipped (empty read)"
         fi
     fi
-    if ! c_game_has_gms; then
-        if c_game_add_gms >/dev/null 2>&1; then
-            _GUARD_FIXED=$((_GUARD_FIXED + 1))
-            _GUARD_ACT="${_GUARD_ACT:+$_GUARD_ACT+}game+gms"
-            _s_log "GMS re-added to com.miui.game.allowlist (verified)"
-        else
-            _s_log "com.miui.game.allowlist repair failed or unverified"
+    if c_opt night; then
+        if ! c_game_has_gms; then
+            if c_game_add_gms >/dev/null 2>&1; then
+                _GUARD_FIXED=$((_GUARD_FIXED + 1))
+                _GUARD_ACT="${_GUARD_ACT:+$_GUARD_ACT+}game+gms"
+                c_boot_count > "$STATE_DIR/game_reload_done" 2>/dev/null
+                _s_log "GMS re-added to com.miui.game.allowlist (verified)"
+            else
+                _s_log "com.miui.game.allowlist repair failed or unverified"
+            fi
+        elif [ "$(cat "$STATE_DIR/game_reload_done" 2>/dev/null)" != "$(c_boot_count)" ]; then
+            c_game_signal_reload >/dev/null 2>&1 && _s_log "game allowlist reload signalled"
+            c_boot_count > "$STATE_DIR/game_reload_done" 2>/dev/null
         fi
+    elif [ -f "$GAME_OWNED" ]; then
+        if c_game_cleanup >/dev/null 2>&1; then
+            _s_log "night protection off: module-added GMS removed from game allowlist"
+        else
+            _s_log "night protection off: game allowlist cleanup failed (will retry)"
+        fi
+    fi
+    if c_opt aurogon; then
+        if [ "$(c_aurogon_state)" = "no" ]; then
+            if c_aurogon_apply >/dev/null 2>&1 && [ "$(c_aurogon_state)" = "yes" ]; then
+                _GUARD_FIXED=$((_GUARD_FIXED + 1))
+                _GUARD_ACT="${_GUARD_ACT:+$_GUARD_ACT+}aurogon"
+                _s_log "Aurogon FCM broadcast rule restored (verified)"
+            else
+                _s_log "Aurogon rule write failed or unverified"
+            fi
+        fi
+    else
+        c_aurogon_remove >/dev/null 2>&1
     fi
     [ "$_GUARD_FIXED" -gt 0 ]
 }
@@ -122,8 +147,9 @@ _patrol_once() {
         c_pkg_stopped "$pkg" && _need_pkg=1
         c_whitelisted "$pkg" || _need_pkg=1
         if [ "$pkg" != "$GMS" ]; then
-            case "$(c_autostart_state "$pkg")" in allow|unknown) ;; *) _need_pkg=1 ;; esac
+            case "$(c_autostart_view "$pkg")" in enabled|unknown) ;; *) _need_pkg=1 ;; esac
         fi
+        if c_opt bgops && c_bgops_blocked "$pkg"; then _need_pkg=1; fi
         _bk="$(c_bucket "$pkg")"
         if ! c_bucket_ok "$_bk" && [ "$_bk" != "-1" ]; then _need_pkg=1; fi
         [ "$_need_pkg" = "1" ] || continue
@@ -144,8 +170,8 @@ _patrol_once() {
             [ "$_BUDGET_LEFT" -lt "$_before" ] && _pkg_attempted=1
         fi
         if [ "$pkg" != "$GMS" ]; then
-            case "$(c_autostart_state "$pkg")" in
-                allow|unknown) ;;
+            case "$(c_autostart_view "$pkg")" in
+                enabled|unknown) ;;
                 *)
                     _before="$_BUDGET_LEFT"
                     if c_autostart_allow "$pkg"; then
@@ -168,6 +194,16 @@ _patrol_once() {
             fi
             [ "$_BUDGET_LEFT" -lt "$_before" ] && _pkg_attempted=1
         fi
+        if c_opt bgops && c_bgops_blocked "$pkg"; then
+            _before="$_BUDGET_LEFT"
+            if c_bgops_allow "$pkg"; then
+                _fixed=$((_fixed + 1)); _append_action "bgops:$pkg"
+                _s_log "$pkg background app-ops allowed (verified)"
+            else
+                _s_log "$pkg background app-ops allow failed or unverified"
+            fi
+            [ "$_BUDGET_LEFT" -lt "$_before" ] && _pkg_attempted=1
+        fi
         _bk="$(c_bucket "$pkg")"
         if ! c_bucket_ok "$_bk" && [ "$_bk" != "-1" ]; then
             _before="$_BUDGET_LEFT"
@@ -183,6 +219,13 @@ _patrol_once() {
     done
 
     c_probe_mcs
+    _conn_kick=0
+    if c_opt conn && [ "$_fixed" -eq 0 ] && [ "$_MCS_CONN" != "false" ]; then
+        # Connection protection: periodic reconnect request on every patrol.
+        c_thaw_reconnect
+        _s_log "connection protection: periodic GCM reconnect requested"
+        _conn_kick=1
+    fi
     if [ "$_fixed" -gt 0 ] || [ "$_MCS_CONN" = "false" ]; then
         c_thaw_reconnect
         sleep 2
@@ -226,8 +269,9 @@ if [ "${1:-}" = "--loop" ]; then
         _iv="$(tr -dc '0-9' < "$CONFIG_DIR/interval" 2>/dev/null)"
         case "$_iv" in ''|*[!0-9]*) ;; *) if [ "$_iv" -ge 60 ] && [ "$_iv" -le 86400 ]; then _interval="$_iv"; fi ;; esac
     fi
-    _s_log "patrol loop started pid=$$ interval=${_interval}s watch=60s (stop with: sh $MODDIR/service.sh --stop)"
-    _tick=60
+    _tick="$(c_watch_interval)"
+    _s_log "patrol loop started pid=$$ interval=${_interval}s watch=${_tick}s conn_protect=$(c_opt conn && echo on || echo off) (stop with: sh $MODDIR/service.sh --stop)"
+    _last_kick=0
     [ "$_interval" -lt "$_tick" ] && _tick="$_interval"
     _waited=0
     while :; do
@@ -240,7 +284,17 @@ if [ "${1:-}" = "--loop" ]; then
             _BUDGET_LEFT=$FIX_BUDGET
             if _millet_guard; then
                 c_thaw_reconnect
+                _last_kick="$(c_epoch)"
                 c_history_append "{\"ts\":\"$(c_json_esc "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)")\",\"src\":\"service_watch\",\"issues\":[],\"fixed\":$_GUARD_FIXED,\"actions\":[\"$_GUARD_ACT\",\"thaw+reconnect\"]}"
+            elif c_opt conn && [ "$(c_fcm_socket)" = "false" ]; then
+                # Connection protection: no FCM socket -> thaw + reconnect,
+                # at most once every 5 minutes.
+                _now="$(c_epoch)"
+                if [ $((_now - _last_kick)) -ge 300 ]; then
+                    c_thaw_reconnect
+                    _last_kick="$_now"
+                    _s_log "connection protection: no FCM socket, thaw + GCM reconnect sent"
+                fi
             fi
         fi
     done
