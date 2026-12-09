@@ -300,8 +300,22 @@ function xhrText(p){
   });
 }
 
+function readData(rel){
+  // settings/state live in /data/local/tmp/hyperos_fcm since v0.3.2; the page can't
+  // read that path itself, so ask the shell, then fall back to the module dir
+  var cmd = 'cat "/data/local/tmp/hyperos_fcm/' + rel + '" 2>/dev/null' + (BR.mod ? ' || cat "' + BR.mod + '/' + rel + '"' : '');
+  var p = null;
+  if (BR.kind === 'sync' && !BR.blocked && !BR.dead) p = syncRun(cmd, null);
+  else if (BR.kind === 'async' && window.ShizukuNext && typeof window.ShizukuNext.exec === 'function') p = asyncRun(function(){ window.ShizukuNext.exec(cmd); });
+  if (!p) return xhrText('../' + rel);
+  return p.then(function(r){
+    if (r && r.exitCode === 0 && String(r.stdout || '').length) return String(r.stdout);
+    return xhrText('../' + rel);
+  });
+}
+
 function loadHistory(){
-  xhrText('../state/history.jsonl').then(function(txt){
+  readData('state/history.jsonl').then(function(txt){
     var lines = String(txt || '').trim().split('\n').filter(Boolean).slice(-15).reverse();
     if (!lines.length) { $('history').innerHTML = '<div class="meta">履歴はまだありません</div>'; return; }
     var html = '';
@@ -323,7 +337,7 @@ function loadHistory(){
 }
 
 function loadReadonly(){
-  xhrText('../state/last-check.json').then(function(t){
+  readData('state/last-check.json').then(function(t){
     try { render(JSON.parse(t)); log('✓ 保存済みのチェック結果を表示しました'); }
     catch(e){ log('⚠ last-check.json を解析できませんでした'); }
   }, function(){
@@ -424,7 +438,7 @@ function refreshTargets(){
       renderTags(list);
     });
   } else {
-    xhrText('../config/targets.txt').then(function(t){
+    readData('config/targets.txt').then(function(t){
       var list = String(t).split('\n').map(function(s){ return s.trim(); })
         .filter(function(s){ return s && s.charAt(0) !== '#'; });
       if (list.indexOf(GMS_PKG) < 0) list.unshift(GMS_PKG);

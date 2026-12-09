@@ -3,8 +3,29 @@
 # System-setting writes are counted against FIX_BUDGET.
 
 GMS="com.google.android.gms"
-STATE_DIR="$MODDIR/state"
-CONFIG_DIR="$MODDIR/config"
+# Settings and state live outside the module directory (v0.3.2+): files the
+# shell writes inside $MODDIR can't be deleted by the module manager app, which
+# makes reinstalling/updating fail (Shizuku-Next: NOT_A_MODULE). They also
+# survive updates this way. Falls back to $MODDIR when /data/local/tmp is
+# not writable.
+DATA_DIR="${FCM_DATA_DIR:-/data/local/tmp/hyperos_fcm}"
+if mkdir -p "$DATA_DIR/config" "$DATA_DIR/state" 2>/dev/null && [ -w "$DATA_DIR/state" ]; then
+    if [ ! -f "$DATA_DIR/.seeded" ]; then
+        # first run: take the shipped defaults, then any settings an older
+        # version kept inside the module directory
+        for _sd in "$MODDIR/config" "$MODDIR/state"; do
+            [ -d "$_sd" ] || continue
+            _dd="$DATA_DIR/${_sd##*/}"
+            for _sf in "$_sd"/*; do [ -f "$_sf" ] && cp "$_sf" "$_dd/" 2>/dev/null; done
+        done
+        : > "$DATA_DIR/.seeded" 2>/dev/null
+    fi
+    CONFIG_DIR="$DATA_DIR/config"
+    STATE_DIR="$DATA_DIR/state"
+else
+    CONFIG_DIR="$MODDIR/config"
+    STATE_DIR="$MODDIR/state"
+fi
 TARGETS_FILE="$CONFIG_DIR/targets.txt"
 HISTORY_FILE="$STATE_DIR/history.jsonl"
 LAST_HB_FILE="$STATE_DIR/last-hb.json"

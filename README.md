@@ -105,3 +105,11 @@ Design follows ColorOS-FCM / Berry-FCM. HyperOS mechanisms are based on the publ
 - MILLET リストが本当に空の端末では `config/allow_empty_millet` を作ると GMS 単独で書き込む
 
 MIT License.
+
+## Data / データの場所
+
+Settings (targets, options) and state (history, last check) are kept in `/data/local/tmp/hyperos_fcm`, outside the module folder, so updates keep them and the module manager can replace the module. Delete that folder to reset.
+
+設定（対象アプリ・オプション）と状態（履歴・最後のチェック結果）はモジュールの外の `/data/local/tmp/hyperos_fcm` に保存します。更新しても残り、管理アプリがモジュールを入れ替えられます。初期化したいときはこのフォルダを消してください。
+
+Updating from an older version in Shizuku-Next fails with NOT_A_MODULE once; remove the old module folder first: `rm -rf /sdcard/Android/data/moe.shizuku.privileged.api/files/adb_modules/hyperos_fcm` / 旧版からの更新が NOT_A_MODULE になる場合は、上のコマンドで旧モジュールのフォルダを消してから入れてください。
