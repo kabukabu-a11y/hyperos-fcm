@@ -1,0 +1,6 @@
+{
+  "version": "0.3.1",
+  "versionCode": 4,
+  "zipUrl": "https://github.com/kabukabu-a11y/hyperos-fcm/releases/download/v0.3.1/HyperOS-FCM-0.3.1.zip",
+  "changelog": "v0.3.1: Fix: in-app update check for Shizuku-Next. update.json now holds the URL of the update manifest (update-manifest.json), as Shizuku-Next expects; no script changes. / 修正：Shizuku-Next のアプリ内更新チェックに対応。update.json を更新マニフェスト（update-manifest.json）の URL だけを書く形式に変更。スクリプトの変更なし。"
+}
