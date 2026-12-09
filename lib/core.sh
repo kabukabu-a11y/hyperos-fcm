@@ -41,7 +41,8 @@ c_head() { echo ""; echo "== $* =="; }
 c_identity_guard() {
     _uid="$(id -u 2>/dev/null)"
     if [ "$_uid" != "2000" ] && [ "$_uid" != "0" ]; then
-        echo "[x] uid=$_uid : Shizuku(ADB) 経由の shell uid 2000、または root モードの Shizuku で実行してください"
+        c_msg "[x] uid=$_uid : Shizuku(ADB) 経由の shell uid 2000、または root モードの Shizuku で実行してください" \
+              "[x] uid=$_uid : 请通过 Shizuku (ADB) 的 shell (uid 2000) 或 root 模式的 Shizuku 运行"
         return 1
     fi
     return 0
@@ -122,7 +123,8 @@ c_unstop_supported() { cmd package help 2>/dev/null | grep -q 'unstop'; }
 
 c_spend() {
     if [ "$_BUDGET_LEFT" -le 0 ]; then
-        echo "[!] コマンド予算($FIX_BUDGET)を使い切りました。以降のシステム設定変更はしません"
+        c_msg "[!] コマンド予算($FIX_BUDGET)を使い切りました。以降のシステム設定変更はしません" \
+              "[!] 已用完本次命令预算 ($FIX_BUDGET)，不再执行后续系统设置修改"
         return 1
     fi
     _BUDGET_LEFT=$((_BUDGET_LEFT - 1))
@@ -300,7 +302,8 @@ c_millet_add_gms() {
         elif [ -f "$CONFIG_DIR/allow_empty_millet" ]; then
             _cur=""
         else
-            echo "[!] $MILLET_KEY が空で読めました（PowerKeeper の再構築中の可能性）。消さないよう書き込みを見送ります（本当に空なら config/allow_empty_millet を作成）"
+            c_msg "[!] $MILLET_KEY が空で読めました（PowerKeeper の再構築中の可能性）。消さないよう書き込みを見送ります（本当に空なら config/allow_empty_millet を作成）" \
+                  "[!] 读取到的 $MILLET_KEY 为空（可能是 PowerKeeper 正在重建列表）。为避免清空原有条目已跳过写入（若确认本身为空，请创建 config/allow_empty_millet）"
             return 1
         fi
     fi
@@ -508,6 +511,80 @@ c_watch_interval() {
     case "$_wi" in 30|60|120) echo "$_wi" ;; *) echo 60 ;; esac
 }
 
+# --------------------------------------------------------------- language
+# config/lang holds "auto" (default), "ja", or "zh-CN".
+# HYPEROS_FCM_LANG overrides the active language for a single run.
+c_lang_norm() {
+    case "$1" in
+        [zZ][hH]|[zZ][hH][-_]*) echo "zh-CN" ;;
+        [jJ][aA]|[jJ][aA][-_]*|[jJ][pP]) echo "ja" ;;
+        [aA][uU][tT][oO]) echo "auto" ;;
+        *) echo "" ;;
+    esac
+}
+
+c_lang_setting() {
+    _ls="auto"
+    if [ -f "$CONFIG_DIR/lang" ]; then
+        _lr="$(tr -dc 'A-Za-z0-9_-' < "$CONFIG_DIR/lang" 2>/dev/null)"
+        _ln="$(c_lang_norm "$_lr")"
+        [ -n "$_ln" ] && _ls="$_ln"
+    fi
+    echo "$_ls"
+}
+
+_c_detect_sys_lang() {
+    _dl=""
+    if command -v getprop >/dev/null 2>&1; then
+        for _dp in persist.sys.locale ro.product.locale persist.sys.language ro.product.locale.language; do
+            _dl="$(getprop "$_dp" 2>/dev/null)"
+            [ -n "$_dl" ] && break
+        done
+    fi
+    [ -n "$_dl" ] || _dl="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
+    case "$_dl" in
+        [zZ][hH]*) echo "zh-CN" ;;
+        *) echo "ja" ;;
+    esac
+}
+
+c_lang_refresh() {
+    _le="$(c_lang_norm "${HYPEROS_FCM_LANG:-}")"
+    if [ -n "$_le" ] && [ "$_le" != "auto" ]; then
+        _C_LANG="$_le"
+        return
+    fi
+    _ls="$(c_lang_setting)"
+    if [ "$_ls" = "auto" ]; then
+        _C_LANG="$(_c_detect_sys_lang)"
+    else
+        _C_LANG="$_ls"
+    fi
+}
+
+c_lang() {
+    [ -n "${_C_LANG:-}" ] || c_lang_refresh
+    echo "$_C_LANG"
+}
+
+c_t() {
+    [ -n "${_C_LANG:-}" ] || c_lang_refresh
+    if [ "$_C_LANG" = "zh-CN" ]; then
+        echo "$2"
+    else
+        echo "$1"
+    fi
+}
+
+c_msg() {
+    [ -n "${_C_LANG:-}" ] || c_lang_refresh
+    if [ "$_C_LANG" = "zh-CN" ]; then
+        echo "$2"
+    else
+        echo "$1"
+    fi
+}
+
 # ---------------------------------------------------------------- Aurogon
 # Settings.Global aurogon_enable is Xiaomi's cloud broadcast-control rule
 # list: sections split by ";", tokens by "#", first token
@@ -683,7 +760,7 @@ c_gms_netpolicy() {
 c_net_bounce() {
     _ap="$(settings get global airplane_mode_on 2>/dev/null)"
     if [ "$_ap" = "1" ]; then
-        echo "[i] 機内モードがオンなので切り替えません"
+        c_msg "[i] 機内モードがオンなので切り替えません" "[i] 飞行模式已开启，跳过切换"
         return 1
     fi
     cmd connectivity airplane-mode enable >/dev/null 2>&1 || return 1
