@@ -1,10 +1,11 @@
 id=hyperos_fcm
 name=HyperOS-FCM
-version=0.3.2
-versionCode=5
+version=0.3.3
+versionCode=6
 author=kabukabu
 description=HyperOS (国行) FCM push guardian: keeps GMS out of Greezer freezing (MILLET_NO_RESTRICT_APP + com.miui.game.allowlist, append-only with an empty-read guard), disables the Greezer GMS limiter, keeps an Aurogon FCM-broadcast rule for chosen apps, optional HyperOS 4 night protection and FCM connection protection, allows MIUI autostart (op 10008/10053) and background app-ops for chosen apps, finds FCM apps, clears stopped flags, keeps targets on the Doze whitelist, pins standby buckets, then thaws GMS and sends GCM reconnect/heartbeats. Shell-only; uid 2000, or uid 0 when Shizuku runs in root mode. Based on ColorOS-FCM v0.2.0.
 webui=webui
 action=action.sh
 usesShellBridge=true
 updateJson=https://raw.githubusercontent.com/kabukabu-a11y/hyperos-fcm/main/update-manifest.json
+banner=banner.jpg

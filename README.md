@@ -1,5 +1,8 @@
 # HyperOS-FCM
 
+![banner](banner.jpg)
+
+
 **FCM push guardian for Chinese Xiaomi HyperOS** — a Shizuku / Shevery ADB module. Shell-only: it runs as the ADB shell identity (uid 2000), or as uid 0 when Shizuku itself runs in root mode, and refuses any other uid. Ported from [ColorOS-FCM](https://github.com/kabukabu-a11y/coloros-fcm) v0.2.0.
 
 ## Why push dies on China HyperOS
