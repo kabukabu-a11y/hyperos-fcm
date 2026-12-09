@@ -59,7 +59,7 @@ sh <MODDIR>/lib/links.sh autostart|appdetails <pkg>|hidden <pkg>|battery|gcmdiag
 
 ## Limitations
 
-- Not tested on a real device yet. Settings keys and Greezer commands follow public research on HyperOS 2–4 China builds; Xiaomi can change them in any update.
+- Tested on: REDMI K100 Pro (China version). Settings keys and Greezer commands follow public research on HyperOS 2–4 China builds; Xiaomi can change them in any update.
 - `dumpsys greezer` output differs between builds; the limiter state may show as unavailable.
 - Per-app **battery saver = No restrictions** in HyperOS's own UI is still worth setting for important apps.
 - Network-level blocks (DNS, ports 5228–5230) are out of scope.
@@ -102,7 +102,7 @@ Design follows ColorOS-FCM / Berry-FCM. HyperOS mechanisms are based on the publ
 
 ## 注意
 
-- HyperOS OS4.0.7.0（中国版）の実機で check / fix の動作を確認（v0.2.0）。v0.3.0 の修正点は実機未確認
+- 動作確認済み：REDMI K100 Pro（中国版）
 - GMS が一度つながらないと再接続が 1 時間以上先になることがある（バックオフ）。そのときは WebUI の「ネットワーク再接続」（機内モード 3 秒）で待ちを解除できる
 - 大事なアプリは HyperOS の設定で「省電力 = 制限なし」もしておくと確実
 - MILLET リストが本当に空の端末では `config/allow_empty_millet` を作ると GMS 単独で書き込む
