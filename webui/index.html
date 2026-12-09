@@ -52,6 +52,7 @@
 <div class="row"><span class="dot" id="d-greezer"></span><div><div>Greezer GMS リミッター &amp; FCM ソケット</div><div class="meta" id="m-greezer">未取得</div></div></div>
 <div class="row"><span class="dot" id="d-gcm"></span><div><div>GcmService &amp; 動的レシーバー</div><div class="meta" id="m-gcm">未取得</div></div></div>
 <div class="row"><span class="dot" id="d-mcs"></span><div><div>MCS サーバー接続状態</div><div class="meta" id="m-mcs">未取得</div></div></div>
+<div class="row"><span class="dot" id="d-net"></span><div><div>FCM サーバーへの経路 (mtalk.google.com:5228)</div><div class="meta" id="m-net">未取得</div></div></div>
 <div class="row"><span class="dot" id="d-hb"></span><div><div>3種 heartbeat broadcast 結果</div><div class="meta" id="m-hb">未送信</div></div></div>
 <div id="targets"></div>
 
@@ -59,8 +60,10 @@
   <button id="btn-check">再チェック</button>
   <button id="btn-fix">一括修復</button>
   <button id="btn-hb">Heartbeat送信</button>
+  <button id="btn-net">ネットワーク再接続</button>
   <button id="btn-diag">FCM診断画面</button>
 </div>
+<div class="meta" style="margin:-2px 0 8px">ネットワーク再接続：機内モードを 3 秒だけオンにして戻し、GMS の再接続待ち（バックオフ）を解除します。通話・テザリング中は使わないでください。</div>
 
 <div class="sect">守護対象（通知を守りたいアプリ）</div>
 <div class="tags" id="tagList"></div>
@@ -239,6 +242,14 @@ function render(j){
   if (j.mcs_late) mcsMsg += ' · アラーム遅延: ' + j.mcs_late;
   $('d-mcs').className = 'dot ' + mcsCls;
   $('m-mcs').textContent = mcsMsg;
+  if (j.mtalk_tcp !== undefined) {
+    var nt = j.mtalk_tcp, np = j.gms_netpolicy || 'na';
+    var nCls = (nt === false || np === 'blocked') ? 'bad' : (nt === true ? 'ok' : 'warn');
+    var nMsg = (nt === true ? '到達可' : nt === false ? (j.mtalk_dns ? '接続できず' : '名前解決できず') : '確認不可')
+      + (j.mtalk_dns ? ' (' + j.mtalk_dns + ')' : '')
+      + ' · GMS 通信制限: ' + (np === 'ok' ? 'なし' : np === 'blocked' ? 'あり' : '判定不可');
+    setDot('d-net', nCls, 'm-net', nMsg);
+  }
 
   var h = j.last_hb;
   if (h && typeof h === 'object') {
@@ -322,7 +333,7 @@ function loadReadonly(){
 }
 
 function busy(b){
-  ['btn-check','btn-fix','btn-hb','btn-add','btn-reset','btn-scan','btn-diag','btn-as','watchSel'].forEach(function(id){ if ($(id)) $(id).disabled = b; });
+  ['btn-check','btn-fix','btn-hb','btn-net','btn-add','btn-reset','btn-scan','btn-diag','btn-as','watchSel'].forEach(function(id){ if ($(id)) $(id).disabled = b; });
   document.querySelectorAll('#opts input').forEach(function(c){ c.disabled = b; });
 }
 var AS_LABEL = { enabled:'有効', partial:'一部のみ', disabled:'無効', unknown:'不明' };
@@ -499,6 +510,16 @@ function doHb(){
 $('btn-check').addEventListener('click', doCheck);
 $('btn-fix').addEventListener('click', doFix);
 $('btn-hb').addEventListener('click', doHb);
+function doNet(){
+  if (!confirm('機内モードを 3 秒オンにして戻します。通話・テザリングは一度切れます。続けますか？')) return;
+  busy(true); log('▶ fix.sh --net-bounce 実行中…（最大 40 秒）');
+  runScript('lib/fix.sh', '--net-bounce').then(function(r){
+    showResult(r);
+    log('▶ 再接続後の状態を再診断…');
+    return runScript('lib/check.sh');
+  }).then(function(r){ showResult(r); busy(false); });
+}
+$('btn-net').addEventListener('click', doNet);
 
 /* ---- startup ---- */
 setLog('');

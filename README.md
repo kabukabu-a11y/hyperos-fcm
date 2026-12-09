@@ -30,7 +30,7 @@ After a repair, GMS is thawed (`com.xiaomi.mipush.REFRESH_WHITE_LIST_ACTION` wit
 
 ## Installation
 
-1. Download `HyperOS-FCM-0.2.0.zip` from Releases
+1. Download `HyperOS-FCM-0.3.0.zip` from Releases
 2. Shevery → Modules → Install from ZIP
 3. Apply the Access mode settings above, then run the module card's Action once
 4. Add the apps you want push for: `targets.sh add org.telegram.messenger` (or from the WebUI)
@@ -41,6 +41,7 @@ After a repair, GMS is thawed (`com.xiaomi.mipush.REFRESH_WHITE_LIST_ACTION` wit
 sh <MODDIR>/lib/check.sh            # read-only check (one-line JSON at the end)
 sh <MODDIR>/lib/fix.sh              # exemptions + limiter + autostart + unstop + whitelist + heartbeat
 sh <MODDIR>/lib/fix.sh --hb-only    # heartbeat broadcasts only
+sh <MODDIR>/lib/fix.sh --net-bounce # airplane mode on for 3 s, then off: resets GMS reconnect backoff
 sh <MODDIR>/lib/watch.sh 90 15 4    # short watch loop
 sh <MODDIR>/service.sh --stop       # stop the background patrol
 sh <MODDIR>/lib/targets.sh list|add <pkg>|remove <pkg>|reset
@@ -50,7 +51,7 @@ sh <MODDIR>/lib/links.sh autostart|appdetails <pkg>|hidden <pkg>|battery|gcmdiag
 ```
 
 - **Auto-guard (service.sh)**: initial recovery, a watch (30 / 60 / 120 s, default 60) of the exemption lists and the Aurogon rule, and a full patrol every 15 minutes (`config/interval`, 60–86400 s). Per-app repairs: at most 3 rounds per package per boot, 30 minutes apart.
-- **Check items**: ROM / region, MILLET and game-allowlist membership, Greezer limiter, Greezer GMS freeze records (cumulative on-device history), FCM socket on 5228–5230, GcmService / MCS state, per-app stopped / autostart / Doze / bucket / notification / background ops.
+- **Check items**: ROM / region, MILLET and game-allowlist membership, Greezer limiter, Greezer GMS freeze records (cumulative on-device history), FCM socket on 5228–5230, GcmService / MCS state, mtalk.google.com:5228 reachability (from the shell uid), GMS netpolicy block, per-app stopped / autostart / Doze / bucket / notification / background ops.
 - If your MILLET list is genuinely empty, create `config/allow_empty_millet` to let the module write GMS alone.
 
 ## Limitations
@@ -91,14 +92,15 @@ Design follows ColorOS-FCM / Berry-FCM. HyperOS mechanisms are based on the publ
 
 ## 使い方
 
-1. Releases の `HyperOS-FCM-0.2.0.zip` を Shevery → Modules → Install from ZIP
+1. Releases の `HyperOS-FCM-0.3.0.zip` を Shevery → Modules → Install from ZIP
 2. Access mode = Full access、Allow background actions をオン
 3. モジュールカードの Action を一度実行
 4. 通知を守りたいアプリを `targets.sh add <パッケージ名>` か WebUI で追加
 
 ## 注意
 
-- 実機未検証。設定キーと Greezer コマンドは HyperOS 2〜4 中国版の公開調査に基づく。アップデートで変わる可能性あり
+- HyperOS OS4.0.7.0（中国版）の実機で check / fix の動作を確認（v0.2.0）。v0.3.0 の修正点は実機未確認
+- GMS が一度つながらないと再接続が 1 時間以上先になることがある（バックオフ）。そのときは WebUI の「ネットワーク再接続」（機内モード 3 秒）で待ちを解除できる
 - 大事なアプリは HyperOS の設定で「省電力 = 制限なし」もしておくと確実
 - MILLET リストが本当に空の端末では `config/allow_empty_millet` を作ると GMS 単独で書き込む
 

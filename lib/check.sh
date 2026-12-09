@@ -28,6 +28,8 @@ _j_freeze="$(c_gms_freeze_count)"
 _j_sock="$(c_fcm_socket)"
 c_probe_mcs
 _dyn_recv="$(c_gms_dyn_receivers)"
+c_net_probe
+_j_np="$(c_gms_netpolicy)"
 
 _j_targets=""
 _j_first=1
@@ -102,6 +104,22 @@ case "$_MCS_CONN" in
         ;;
     *) echo "[!] MCS 接続   : 状態不明" ;;
 esac
+case "$_NET_TCP" in
+    true)  echo "[o] mtalk.google.com:5228 : 到達可${_NET_DNS:+ ($_NET_DNS)}（shell から。GMS 個別のファイアウォールは反映されない）" ;;
+    false)
+        if [ -z "$_NET_DNS" ]; then
+            echo "[x] mtalk.google.com : 名前解決できず（DNS / プライベート DNS / VPN を確認）"
+        else
+            echo "[x] mtalk.google.com:5228 ($_NET_DNS) : 接続できず（回線・VPN・ファイアウォールが 5228 を塞いでいる可能性）"
+        fi
+        _add_issue "mtalk_unreachable" ;;
+    *) echo "[i] mtalk.google.com:5228 : nc/timeout が無く確認不可${_NET_DNS:+（DNS=$_NET_DNS）}" ;;
+esac
+case "$_j_np" in
+    ok)      echo "[o] GMS の通信制限 (netpolicy) : なし" ;;
+    blocked) echo "[x] GMS の通信制限 (netpolicy) : 制限あり（設定 → アプリ → Google Play 開発者サービス → 通信/データ使用を許可）"; _add_issue "gms_net_blocked" ;;
+    *)       echo "[i] GMS の通信制限 (netpolicy) : この OS では判定不可" ;;
+esac
 if [ "$_dyn_recv" = "-1" ]; then
     echo "[!] GMS 動的レシーバー数 : 取得不可（OSのdumpsys形式が未対応の可能性）"
 elif [ "$_dyn_recv" = "0" ]; then
@@ -171,7 +189,7 @@ if [ -f "$LAST_HB_FILE" ]; then
     case "$_hb_line" in \{*\}) _last_hb="$_hb_line" ;; esac
 fi
 
-_json="{\"schema\":3,\"ts\":\"$(c_json_esc "$_ts")\",\"src\":\"$(c_json_esc "$_src")\",\"boot_count\":$_bc,\"rom\":\"$(c_json_esc "$_ROM_OS")\",\"region\":\"$(c_json_esc "$_ROM_REGION")\",\"millet_gms\":$_j_millet,\"millet_count\":$_j_millet_n,\"game_gms\":$_j_game,\"aurogon\":\"$_j_aur\",\"opts\":{\"night\":$_o_night,\"aurogon\":$_o_aur,\"conn\":$_o_conn,\"bgops\":$_o_bg,\"watch\":$_o_wi},\"greezer\":$_j_greezer,\"gms_limiter\":$_j_limiter,\"gms_freeze_records\":$_j_freeze,\"fcm_socket\":$_j_sock,\"gms_stopped\":$_j_gms_stopped,\"gcm_alive\":$_GCM_ALIVE,\"gcm_pid\":$_GCM_PID,\"dyn_receivers\":$_dyn_recv,\"mcs_connected\":$_MCS_CONN,\"mcs_alarm\":\"$(c_json_esc "$_MCS_ALARM")\",\"mcs_err\":\"$(c_json_esc "$_MCS_ERR")\",\"mcs_late\":\"$(c_json_esc "$_MCS_LATE")\",\"last_hb\":$_last_hb,\"issues\":[$_issues],\"targets\":[$_j_targets]}"
+_json="{\"schema\":4,\"ts\":\"$(c_json_esc "$_ts")\",\"src\":\"$(c_json_esc "$_src")\",\"boot_count\":$_bc,\"rom\":\"$(c_json_esc "$_ROM_OS")\",\"region\":\"$(c_json_esc "$_ROM_REGION")\",\"millet_gms\":$_j_millet,\"millet_count\":$_j_millet_n,\"game_gms\":$_j_game,\"aurogon\":\"$_j_aur\",\"opts\":{\"night\":$_o_night,\"aurogon\":$_o_aur,\"conn\":$_o_conn,\"bgops\":$_o_bg,\"watch\":$_o_wi},\"greezer\":$_j_greezer,\"gms_limiter\":$_j_limiter,\"gms_freeze_records\":$_j_freeze,\"fcm_socket\":$_j_sock,\"gms_stopped\":$_j_gms_stopped,\"gcm_alive\":$_GCM_ALIVE,\"gcm_pid\":$_GCM_PID,\"dyn_receivers\":$_dyn_recv,\"mtalk_tcp\":$_NET_TCP,\"mtalk_dns\":\"$(c_json_esc "$_NET_DNS")\",\"gms_netpolicy\":\"$_j_np\",\"mcs_connected\":$_MCS_CONN,\"mcs_alarm\":\"$(c_json_esc "$_MCS_ALARM")\",\"mcs_err\":\"$(c_json_esc "$_MCS_ERR")\",\"mcs_late\":\"$(c_json_esc "$_MCS_LATE")\",\"last_hb\":$_last_hb,\"issues\":[$_issues],\"targets\":[$_j_targets]}"
 echo "JSON: $_json"
 printf '%s\n' "$_json" > "$STATE_DIR/last-check.json"
 

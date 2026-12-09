@@ -3,7 +3,7 @@
 # allowlist, GMS limiter), clear stopped flags, allow MIUI autostart for
 # targets, add targets to the Doze whitelist, pin standby buckets, then
 # thaw/reconnect GMS and send heartbeats.
-# Usage: fix.sh [--hb-only]
+# Usage: fix.sh [--hb-only | --net-bounce]
 
 export MODDIR="${MODDIR:-$(cd "$(dirname "$0")/.." && pwd)}"
 . "$MODDIR/lib/core.sh" || exit 1
@@ -20,6 +20,26 @@ _add_act() {
     [ -n "$_actions" ] && _actions="$_actions,"
     _actions="$_actions\"$(c_json_esc "$1")\""
 }
+
+if [ "${1:-}" = "--net-bounce" ]; then
+    c_head "ネットワーク再接続（機内モード 3 秒）"
+    c_probe_mcs; _before="$_MCS_CONN"
+    if c_net_bounce; then
+        echo "[i] 機内モードをオン→オフしました。回線の復帰と GMS の再接続を待ちます（最大 30 秒）"
+        _w=0
+        while [ $_w -lt 30 ]; do
+            sleep 3; _w=$((_w + 3))
+            c_probe_mcs
+            [ "$_MCS_CONN" = "true" ] && break
+        done
+        [ "$_MCS_CONN" = "true" ] || { c_thaw_reconnect; sleep 3; c_probe_mcs; }
+        echo "MCS接続: 前=$_before → 後=$_MCS_CONN${_MCS_ALARM:+ · 再接続=$_MCS_ALARM}"
+        c_history_append "{\"ts\":\"$(c_json_esc "$_ts")\",\"src\":\"netbounce\",\"issues\":[],\"fixed\":0,\"actions\":[\"airplane-toggle\"],\"mcs_connected\":$_MCS_CONN}"
+    else
+        echo "[x] 機内モードを切り替えられませんでした（cmd connectivity が使えない可能性）"
+    fi
+    exit 0
+fi
 
 if [ "$_hb_only" = "1" ]; then
     c_head "GCM heartbeat broadcasts (3 kinds)"
